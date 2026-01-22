@@ -162,40 +162,107 @@ export default function App() {
         setTrackResult(null);
     };
 
-    const handleSendOtp = () => {
-        if (!formData.phone) {
-            alert('PHONE:'+formData.phone)
-            setError('Please enter your phone number');
+    const handleSendOtp = async () => {
+        if (!formData.phone || formData.phone.length < 9) {
+            setError('Please enter a valid phone number (e.g., 078...)');
             return;
         }
-        setOtpSent(true);
-        setError('');
-    };
 
-    const handleVerifyOtp = () => {
-        setVerifying(true);
-        setTimeout(() => {
-            if (otpCode === '1234') {
-                setIsOtpVerified(true);
-                setError('');
-            } else {
-                setError('Invalid code. Try 1234 for demo.');
-            }
-            setVerifying(false);
-        }, 1000);
-    };
-
-    const handleSubmit = () => {
-        if (files.length === 0) {
-            setError('Please upload at least one document');
-            return;
-        }
         setLoading(true);
-        setTimeout(() => {
-            setReqNumber(`REQ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`);
-            setStep(4);
+        setError('');
+
+        try {
+            await api.post('/otp/send', {
+                phone: formData.phone
+            });
+            setOtpSent(true);
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'Failed to send OTP. Please try again.');
+        } finally {
             setLoading(false);
-        }, 1500);
+        }
+    };
+
+    const handleVerifyOtp = async () => {
+        if (otpCode.length !== 4) {
+            setError('Please enter the 4-digit code');
+            return;
+        }
+
+        setVerifying(true);
+        setError('');
+
+        try {
+            await api.post('/otp/verify', {
+                phone: formData.phone,
+                code: Number(otpCode)
+            });
+            setIsOtpVerified(true);
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'Invalid or expired code');
+        } finally {
+            setVerifying(false);
+        }
+    };
+
+    const handleSubmit = async () => {
+        if (files.length === 0) {
+            setError('Please upload at least one supporting document');
+            return;
+        }
+
+        setLoading(true);
+        setError('');
+
+        const formDataToSend = new FormData();
+        formDataToSend.append('sellerTin', formData.sellerTin);
+        formDataToSend.append('buyerTin', formData.buyerTin);
+        formDataToSend.append('phone', formData.phone);
+        formDataToSend.append('plate', formData.plate.toUpperCase());
+        formDataToSend.append('issue', formData.issue);  // your backend uses 'issue' not 'issueType'
+        formDataToSend.append('description', formData.description);
+
+        files.forEach((file) => {
+            formDataToSend.append('file', file);  // backend expects 'file' (singular), multiple allowed
+        });
+
+        try {
+            const response = await api.post('/issues', formDataToSend, {
+                headers: {
+                    'Content-Type': 'multipart/form-data',
+                },
+            });
+
+            // Assuming your backend returns { requestId: "REQ-2026-XXXX" }
+            setReqNumber(response.data.requestNumber || 'Unknown');
+            setStep(4);
+        } catch (err: any) {
+            const msg = err.response?.data?.message || err.response?.data || 'Submission failed';
+            setError(typeof msg === 'object' ? JSON.stringify(msg) : msg);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleTrack = async () => {
+        if (!trackId.trim()) {
+            setError('Please enter a Request ID');
+            return;
+        }
+
+        setLoading(true);
+        setError('');
+        setTrackResult(null);
+
+        try {
+            const response = await api.get(`/issues/${trackId.trim().toUpperCase()}`);
+            setTrackResult(response.data);
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'Request not found or server error');
+            setTrackResult(null);
+        } finally {
+            setLoading(false);
+        }
     };
 
     const renderHome = () => (
@@ -384,9 +451,21 @@ export default function App() {
                 <div className="p-8">
                     <input type="text" placeholder={t.trackPlaceholder} className="w-full px-5 py-4 rounded-lg border border-gray-300 mb-6 uppercase"
                            value={trackId} onChange={e => setTrackId(e.target.value)} />
-                    <button className="w-full py-4 rounded-lg font-bold text-white shadow" style={{ backgroundColor: COLORS.secondary }}>
-                        {t.checkBtn}
+                    <button onClick={handleTrack} disabled={loading} className="w-full py-4 rounded-lg font-bold text-white shadow" style={{ backgroundColor: COLORS.secondary }}>
+                        {loading ? 'Checking...' : t.checkBtn}
                     </button>
+
+                    {trackResult && (
+                        <div className="mt-6 p-6 bg-blue-50 rounded-xl border border-blue-200">
+                            <p className="text-sm uppercase text-blue-600 font-bold mb-2">Request Status</p>
+                            <p className="text-2xl font-bold" style={{ color: COLORS.primary }}>
+                                {trackResult.status || 'Processing'}
+                            </p>
+                            <p className="text-sm text-gray-600 mt-3">
+                                Last updated: {trackResult.updatedAt || 'Just now'}
+                            </p>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>
